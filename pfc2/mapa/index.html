@@ -1,0 +1,445 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later · Gustavo Paixão Menezes (IAU – USP) · https://github.com/gustavopmenezes/siicusp2026 -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>UrbClima · Mapa de prioridades de arborização</title>
+<meta name="description" content="Mapa interativo dos sete domínios termovegetacionais (PCV × ΔT, Landsat 8) para priorizar a arborização urbana. Gustavo Paixão Menezes, IAU – USP, PIBITI/CNPq 2025-6853." />
+<link rel="stylesheet" href="lib/maplibre-gl.css" />
+<style>
+  :root { --ink:#1f2a33; --muted:#5b6770; --line:#dfe3e6; --paper:#ffffffee; --green:#2f6b3a; --accent:#e8590c; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font-family: 'Source Sans 3', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:var(--ink); background:#e9ecee; }
+  #map { position:absolute; inset:0; }
+  .panel { position:absolute; top:12px; left:12px; width:318px; max-height:calc(100% - 24px); overflow:auto; background:var(--paper); backdrop-filter: blur(6px);
+           border:1px solid var(--line); border-radius:10px; padding:12px 14px 10px; font-size:13px; box-shadow:0 6px 24px #0002; transition: transform .35s ease; }
+  .panel.hide { transform: translateX(calc(-100% - 20px)); }
+  #toggle { position:absolute; top:12px; left:342px; z-index:3; border:1px solid var(--line); background:#fff; border-radius:8px; padding:4px 9px; cursor:pointer; font-weight:700; transition:left .35s ease; }
+  #toggle.moved { left:12px; }
+  h1 { font-family:'Source Serif 4', Cambria, Georgia, serif; font-size:17px; margin:0 0 2px; }
+  .sub { color:var(--muted); font-size:11.5px; line-height:1.3; margin-bottom:8px; }
+  .sec { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; }
+  .sec h2 { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--green); margin:0 0 6px; }
+  select, input[type=range] { width:100%; }
+  select { padding:4px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  .row { display:flex; align-items:center; gap:6px; }
+  .seg { display:flex; flex-wrap:wrap; gap:4px; }
+  .seg button, .btn { border:1px solid var(--line); background:#fff; border-radius:999px; padding:3px 9px; font-size:12px; cursor:pointer; }
+  .seg button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .btn:disabled { cursor:wait; opacity:.65; }
+  #locationStatus { margin-top:5px; line-height:1.35; }
+  .cls { display:grid; grid-template-columns: 16px 18px 1fr; gap:6px; align-items:start; margin:3px 0; cursor:pointer; }
+  .cls input { margin:1px 0 0; }
+  .sw { width:16px; height:16px; border-radius:3px; border:1px solid #0002; display:inline-block; }
+  .cls .t { font-weight:700; font-size:12px; line-height:1.15; }
+  .cls .d { color:var(--muted); font-size:11px; line-height:1.2; }
+  .ramp { height:10px; border-radius:3px; border:1px solid #0002; margin:4px 0 2px; }
+  .small { font-size:11px; color:var(--muted); }
+  .hover { position:absolute; pointer-events:none; z-index:5; width:260px; background:var(--paper); border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:12.5px; box-shadow:0 6px 24px #0002; display:none; }
+  .hover b { font-size:13px; }
+  .hist { display:flex; gap:2px; margin-top:4px; }
+  .hist span { flex:1; height:12px; border-radius:2px; }
+  .yr { display:flex; justify-content:space-between; font-size:10px; color:var(--muted); }
+  a { color: var(--green); }
+  details summary { cursor:pointer; font-weight:700; font-size:12px; }
+  .maplibregl-popup-content { padding:6px 9px; border-radius:8px; font-size:12px; }
+  @media (max-width: 640px) { .panel { width: calc(100% - 24px); max-height: 48%; top:auto; bottom:12px; } #toggle { display:none; } .hover { display:none !important; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<button id="toggle" title="Mostrar/ocultar painel">☰</button>
+<div class="panel" id="panel">
+  <h1>Domínios termovegetacionais</h1>
+  <div class="sub">Cobertura vegetal (PCV) × desvio de temperatura (ΔT), Landsat 8, pixels de 30 m. Classes propostas por Gustavo P. Menezes · PIBITI/CNPq 2025-6853 · IAU – USP.</div>
+
+  <div class="row"><select id="city"></select></div>
+
+  <div class="sec">
+    <div class="row"><button class="btn" id="locate">Minha localização</button><button class="btn" id="clearLocation" hidden>Limpar</button></div>
+    <div class="small" id="locationStatus" role="status" aria-live="polite">Consulte o pixel onde você está. A localização só é solicitada ao tocar no botão e não é salva.</div>
+  </div>
+
+  <div class="sec"><h2>Camada</h2>
+    <div class="seg" id="layerSeg">
+      <button data-v="classes" class="on">Classes</button>
+      <button data-v="annual">Série anual</button>
+      <button data-v="pcv">PCV</button>
+      <button data-v="dt">ΔT</button>
+    </div>
+    <div id="modeBox" style="margin-top:6px;">
+      <select id="mode">
+        <option value="auto">Suavização automática pelo zoom</option>
+        <option value="gau">Suavizada (gaussiana por classe)</option>
+        <option value="cls">Suavizada (maioria + remoção de manchas)</option>
+        <option value="raw">Pixel a pixel (sem suavização)</option>
+      </select>
+      <div class="small" id="modeInfo" style="margin-top:3px;"></div>
+    </div>
+    <div id="yearBox" style="display:none; margin-top:6px;">
+      <div class="row"><button class="btn" id="play">▶</button><input type="range" id="year" min="0" max="0" step="1" /><b id="ylab"></b></div>
+      <div class="small">Classes de cada ano com os limiares da cidade (ΔT anual do Landsat 8/9 C2).</div>
+    </div>
+    <div class="row" style="margin-top:6px;"><span class="small" style="white-space:nowrap">opacidade</span><input type="range" id="op" min="0" max="1" step="0.05" value="0.85" /></div>
+    <label class="row small" style="margin-top:4px;"><input type="checkbox" id="urb" checked /> <b>Urbano</b>: contorno do tecido urbano (IVE ∩ IBGE 2022)</label>
+  </div>
+
+  <div class="sec" id="legendSec"><h2>Classes</h2>
+    <div class="seg" style="margin-bottom:6px;">
+      <button id="allOn" class="on">Todas</button><button id="hotOnly">Acima da média</button><button id="coolOnly">Abaixo da média</button>
+    </div>
+    <div id="legend"></div>
+  </div>
+  <div class="sec" id="rampSec" style="display:none;"><h2 id="rampTitle"></h2><div class="ramp" id="ramp"></div><div class="row small" style="justify-content:space-between" id="rampLab"></div></div>
+
+  <div class="sec"><h2>Mapa base</h2>
+    <select id="basemap">
+      <option value="openfreemap">OpenFreeMap (vetorial, edifícios 3D)</option>
+      <option value="mapbox">Mapbox Streets v11 (requer token em config.js)</option>
+      <option value="satellite">Satélite (Esri World Imagery)</option>
+    </select>
+    <label class="row small" style="margin-top:4px;"><input type="checkbox" id="tilt" /> vista 3D (inclinação)</label>
+    <div class="small" id="baseNote" hidden style="margin-top:4px;">Mapa base indisponível (sem internet ou bloqueado); as camadas continuam visíveis.</div>
+  </div>
+
+  <div class="sec">
+    <details><summary>Sobre o método</summary>
+      <p class="small">Cada pixel urbano recebe o PCV (Modelo Linear de Mistura Espectral com calibração urbana; Malheiros et al., 2023; safra 2024) e o ΔT, desvio da temperatura de superfície radiométrica (Landsat 8, média 2016–2021) em relação à média urbana. A curva média PCV × ΔT de cada cidade (todos os pixels do município) define três pontos críticos (x_ini, x_opt, x_g). Esses pontos e o sinal de ΔT dividem o plano em sete domínios; a oitava combinação é residual. A temperatura radiométrica descreve a superfície vista de cima e difere da temperatura do ar.</p>
+      <p class="small">Urbano: Índice de Vias e Estruturas (IVE; Justiniano et al., 2022) cruzado com os polígonos urbanos do IBGE (2022).</p>
+    </details>
+    <div class="small" style="margin-top:6px;">Código: <a href="https://github.com/gustavopmenezes/siicusp2026">github.com/gustavopmenezes/siicusp2026</a> · licenças copyleft: código AGPL-3.0, conteúdo CC BY-NC-SA 4.0.</div>
+  </div>
+</div>
+<div class="hover" id="hover"></div>
+
+<script src="config.js"></script>
+<script src="lib/maplibre-gl.js"></script>
+<script src="localizacao.js"></script>
+<script>
+const CFG = window.URBCLIMA_CONFIG || {};
+const CLS = {
+  1: ['#ff0000', 'Intervenção imediata', 'Pouca vegetação e ilha de calor forte: arborização intensiva.'],
+  2: ['#ff7f00', 'Arborização prioritária', 'O déficit ainda aquece e novos plantios já resfriam.'],
+  3: ['#00bfff', 'Frescor com PCV baixo', 'Fresca apesar do pouco verde (relevo, água, sombra).'],
+  4: ['#8b0000', 'Quente apesar da vegetação', 'Fiscalizar o verde existente e controlar o adensamento.'],
+  5: ['#87cefa', 'Frescor moderado', 'Adensamento equilibrado.'],
+  6: ['#1e90ff', 'Frescor com alto PCV', 'Manter e expandir a cobertura.'],
+  7: ['#006400', 'Ilha de frescor consolidada', 'Benefício climático a democratizar.'],
+  8: ['#9e9e9e', 'Residual (PCV ≥ x_g com ΔT ≥ 0)', 'Combinação residual por definição.'],
+};
+const HOT = [1, 2, 4, 8], COOL = [3, 5, 6, 7];
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const RGB = Object.fromEntries(Object.entries(CLS).map(([k, v]) => [k, hex(v[0])]));
+const R = 6378137;
+const toLL = (x, y) => [x / R * 180 / Math.PI, (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * 180 / Math.PI];
+const toM = (lon, lat) => [R * lon * Math.PI / 180, R * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))];
+
+let IDX, city, G = null, layer = 'classes', mode = 'auto', yearI = 0, timer = 0;
+let cityLoadVersion = 0, locationRequest = 0, currentLocation = null, locationMarker = null, privateLocation = false;
+const enabled = new Set([1, 2, 3, 4, 5, 6, 7, 8]);
+const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+const ucanvas = document.createElement('canvas'), uctx = ucanvas.getContext('2d');
+
+// ---------- mapas base
+const OFM = 'https://tiles.openfreemap.org/styles/liberty';
+const SAT = { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sources: { sat: { type: 'raster', tileSize: 256, attribution: 'Esri, Maxar, Earthstar Geographics',
+    tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'] } },
+  layers: [{ id: 'sat', type: 'raster', source: 'sat' }] };
+function mapboxStyle() { return `https://api.mapbox.com/styles/v1/mapbox/streets-v11?access_token=${CFG.MAPBOX_TOKEN}`; }
+function transformRequest(url) {
+  const t = CFG.MAPBOX_TOKEN; if (!t || !url) return { url };
+  if (url.startsWith('mapbox://styles/')) return { url: url.replace('mapbox://styles/', 'https://api.mapbox.com/styles/v1/') + `?access_token=${t}` };
+  if (url.startsWith('mapbox://sprites/')) {
+    const m = url.replace('mapbox://sprites/', '').match(/^(.*?)(@2x)?\.(json|png)$/);
+    if (m) return { url: `https://api.mapbox.com/styles/v1/${m[1]}/sprite${m[2] || ''}.${m[3]}?access_token=${t}` };
+  }
+  if (url.startsWith('mapbox://fonts/')) return { url: url.replace('mapbox://fonts/', 'https://api.mapbox.com/fonts/v1/') + `?access_token=${t}` };
+  if (url.startsWith('mapbox://')) return { url: `https://api.mapbox.com/v4/${url.replace('mapbox://', '')}.json?secure&access_token=${t}` };
+  if (/api\.mapbox\.com|tiles\.mapbox\.com/.test(url) && !/access_token=/.test(url)) return { url: url + (url.includes('?') ? '&' : '?') + `access_token=${t}` };
+  return { url };
+}
+let basemap = CFG.DEFAULT_BASEMAP || 'openfreemap';
+if (basemap === 'mapbox' && !CFG.MAPBOX_TOKEN) basemap = 'openfreemap';
+function styleFor(b) { return b === 'satellite' ? SAT : b === 'mapbox' ? mapboxStyle() : OFM; }
+
+const initialView = UrbclimaLocation.parseHash(location.hash);
+const map = new maplibregl.Map({ container: 'map', style: styleFor(basemap), center: [-47.89, -22.01], zoom: 12.3, pitch: 0,
+  ...initialView, hash: false, attributionControl: { compact: true }, transformRequest, maxPitch: 70 });
+// Links de mapas continuam funcionando. Depois de usar o GPS, o endereço não
+// recebe a localização, inclusive quando o mapa é movido novamente.
+map.on('moveend', () => {
+  if (privateLocation) return;
+  const center = map.getCenter();
+  const hash = `#${map.getZoom().toFixed(2)}/${center.lat.toFixed(5)}/${center.lng.toFixed(5)}/${map.getBearing().toFixed(1)}/${map.getPitch().toFixed(1)}`;
+  history.replaceState(history.state, '', location.pathname + location.search + hash);
+});
+window.addEventListener('hashchange', () => {
+  const view = UrbclimaLocation.parseHash(location.hash);
+  if (!privateLocation && view) map.jumpTo(view);
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+map.addControl(new maplibregl.FullscreenControl(), 'top-right');
+
+function add3DBuildings() {
+  const style = map.getStyle(); if (!style) return;
+  if (style.layers.some(l => l.type === 'fill-extrusion')) return;
+  const src = map.getSource('openmaptiles') ? ['openmaptiles', 'building', ['coalesce', ['get', 'render_height'], 8], ['coalesce', ['get', 'render_min_height'], 0]]
+            : map.getSource('composite') ? ['composite', 'building', ['coalesce', ['get', 'height'], 8], ['coalesce', ['get', 'min_height'], 0]] : null;
+  if (!src) return;
+  map.addLayer({ id: 'bld-3d', type: 'fill-extrusion', source: src[0], 'source-layer': src[1], minzoom: 14,
+    paint: { 'fill-extrusion-color': '#d9d4cc', 'fill-extrusion-height': src[2], 'fill-extrusion-base': src[3], 'fill-extrusion-opacity': 0.75 } });
+}
+function addOverlays() {
+  if (!city) return;
+  const coords = city.corners;
+  if (!map.getSource('ov')) {
+    map.addSource('ov', { type: 'image', url: canvas.toDataURL(), coordinates: coords });
+    const before = map.getStyle().layers.find(l => l.type === 'fill-extrusion' || l.type === 'symbol');
+    map.addLayer({ id: 'ov', type: 'raster', source: 'ov', paint: { 'raster-opacity': +op.value, 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } }, before && before.id);
+    map.addSource('urb', { type: 'image', url: ucanvas.toDataURL(), coordinates: coords });
+    map.addLayer({ id: 'urb', type: 'raster', source: 'urb', layout: { visibility: urb.checked ? 'visible' : 'none' }, paint: { 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } }, before && before.id);
+    map.addSource('hl', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'hl-halo', type: 'line', source: 'hl', paint: { 'line-color': '#1f2a33', 'line-width': 6 } });
+    map.addLayer({ id: 'hl', type: 'line', source: 'hl', paint: { 'line-color': ['coalesce', ['get', 'c'], '#ffffff'], 'line-width': 3 } });
+  } else {
+    map.getSource('ov').updateImage({ url: canvas.toDataURL(), coordinates: coords });
+    map.getSource('urb').updateImage({ url: ucanvas.toDataURL(), coordinates: coords });
+  }
+}
+let styleOK = false;
+map.on('style.load', () => { styleOK = true; add3DBuildings(); addOverlays(); });
+const BLANK = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#eef0f1' } }] };
+function fallbackBase() { if (!styleOK) { styleOK = true; map.setStyle(BLANK); document.getElementById('baseNote').hidden = false; } }
+map.on('error', e => { if (!styleOK) fallbackBase(); });
+setTimeout(fallbackBase, 7000);
+
+// ---------- dados
+async function loadGrid(c) {
+  // alguns servidores já descompactam .gz (Content-Encoding: gzip); só descompacta se ainda houver o cabeçalho gzip
+  const raw = new Uint8Array(await (await fetch(c.grid.url)).arrayBuffer());
+  const isGz = raw[0] === 0x1f && raw[1] === 0x8b;
+  const buf = isGz ? await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : raw.buffer;
+  return { ...c.grid, data: new Uint8Array(buf), bi: Object.fromEntries(c.grid.bands.map((b, i) => [b, i])) };
+}
+function effBand() {
+  if (layer === 'annual') return 'c_' + city.annual[yearI].year;
+  if (layer !== 'classes') return layer;
+  if (mode !== 'auto') return mode;
+  return map.getZoom() >= 14.5 ? 'raw' : 'gau';
+}
+function pcvColor(v) {
+  const st = [[0, [246, 239, 214]], [15, [217, 205, 140]], [35, [166, 206, 99]], [60, [65, 160, 70]], [100, [0, 68, 27]]];
+  for (let i = 1; i < st.length; i++) if (v <= st[i][0]) { const [a, ca] = st[i - 1], [b, cb] = st[i]; const t = (v - a) / (b - a); return ca.map((x, k) => x + (cb[k] - x) * t); }
+  return st[st.length - 1][1];
+}
+function dtColor(d) {
+  const t = Math.max(-1, Math.min(1, d / 5)), w = [247, 247, 247], b = [33, 102, 172], r = [178, 24, 43];
+  const e = t < 0 ? b : r, k = Math.abs(t); return w.map((x, i) => x + (e[i] - x) * k);
+}
+function render() {
+  if (!G) return;
+  const { w, h, nb, data: D, bi } = G;
+  canvas.width = w; canvas.height = h; ucanvas.width = w; ucanvas.height = h;
+  const img = ctx.createImageData(w, h), P = img.data;
+  const band = effBand(), ib = bi[band], iu = bi['cls'];
+  for (let i = 0, j = 0; i < w * h; i++, j += nb) {
+    if (!D[j + iu]) continue;
+    let c = null;
+    if (band === 'pcv') c = pcvColor(D[j + ib]);
+    else if (band === 'dt') c = dtColor((D[j + ib] - 128) / 10);
+    else { const k = D[j + ib]; if (k && enabled.has(k)) c = RGB[k]; }
+    if (!c) continue;
+    const o = i * 4; P[o] = c[0]; P[o + 1] = c[1]; P[o + 2] = c[2]; P[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  // contorno do urbano
+  const U = uctx.createImageData(w, h), Q = U.data;
+  const urbanAt = (x, y) => x >= 0 && y >= 0 && x < w && y < h && D[(y * w + x) * nb + iu] > 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!urbanAt(x, y)) continue;
+    if (urbanAt(x - 1, y) && urbanAt(x + 1, y) && urbanAt(x, y - 1) && urbanAt(x, y + 1)) continue;
+    const o = (y * w + x) * 4; Q[o] = 31; Q[o + 1] = 42; Q[o + 2] = 51; Q[o + 3] = 230;
+  }
+  uctx.putImageData(U, 0, 0);
+  if (map.isStyleLoaded()) addOverlays();
+  document.getElementById('modeInfo').textContent = layer === 'classes' && mode === 'auto'
+    ? (band === 'raw' ? 'Zoom próximo: pixel a pixel, sem suavização.' : 'Zoom afastado: classes suavizadas (gaussiana).') : '';
+}
+function legend() {
+  const isCls = layer === 'classes' || layer === 'annual';
+  document.getElementById('legendSec').style.display = isCls ? '' : 'none';
+  document.getElementById('rampSec').style.display = isCls ? 'none' : '';
+  if (isCls) {
+    document.getElementById('legend').innerHTML = Object.entries(CLS).map(([k, v]) =>
+      `<label class="cls"><input type="checkbox" data-k="${k}" ${enabled.has(+k) ? 'checked' : ''}/><span class="sw" style="background:${v[0]}"></span>
+       <span><span class="t">${k} · ${v[1]}</span><br/><span class="d">${v[2]}</span></span></label>`).join('');
+    document.querySelectorAll('#legend input').forEach(i => i.onchange = e => { const k = +e.target.dataset.k; e.target.checked ? enabled.add(k) : enabled.delete(k); setSeg(null); render(); });
+  } else if (layer === 'pcv') {
+    rampTitle.textContent = 'PCV (%)'; ramp.style.background = 'linear-gradient(90deg,#f6efd6,#d9cd8c,#a6ce63,#41a046,#00441b)'; rampLab.innerHTML = '<span>0</span><span>50</span><span>100</span>';
+  } else {
+    rampTitle.textContent = 'ΔT em relação à média urbana (°C)'; ramp.style.background = 'linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b)'; rampLab.innerHTML = '<span>−5</span><span>0</span><span>+5</span>';
+  }
+}
+function setSeg(id) { ['allOn', 'hotOnly', 'coolOnly'].forEach(x => document.getElementById(x).classList.toggle('on', x === id)); }
+allOn.onclick = () => { enabled.clear(); [1, 2, 3, 4, 5, 6, 7, 8].forEach(k => enabled.add(k)); setSeg('allOn'); legend(); render(); };
+hotOnly.onclick = () => { enabled.clear(); HOT.forEach(k => enabled.add(k)); setSeg('hotOnly'); legend(); render(); };
+coolOnly.onclick = () => { enabled.clear(); COOL.forEach(k => enabled.add(k)); setSeg('coolOnly'); legend(); render(); };
+
+// ---------- interação
+document.querySelectorAll('#layerSeg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#layerSeg button').forEach(x => x.classList.toggle('on', x === b));
+  layer = b.dataset.v; stop();
+  modeBox.style.display = layer === 'classes' ? '' : 'none';
+  yearBox.style.display = layer === 'annual' ? '' : 'none';
+  legend(); render();
+});
+mode = document.getElementById('mode').value;
+document.getElementById('mode').onchange = e => { mode = e.target.value; render(); };
+let lastBand = null;
+map.on('zoomend', () => { const b = effBand(); if (b !== lastBand) { lastBand = b; render(); } });
+op.oninput = () => map.getLayer('ov') && map.setPaintProperty('ov', 'raster-opacity', +op.value);
+urb.onchange = () => map.getLayer('urb') && map.setLayoutProperty('urb', 'visibility', urb.checked ? 'visible' : 'none');
+tilt.onchange = () => map.easeTo({ pitch: tilt.checked ? 55 : 0, bearing: tilt.checked ? -20 : 0, duration: 1200 });
+document.getElementById('basemap').value = basemap;
+document.getElementById('basemap').onchange = e => {
+  if (e.target.value === 'mapbox' && !CFG.MAPBOX_TOKEN) { const n = document.getElementById('baseNote'); n.textContent = 'Para usar o Mapbox Streets v11, cole seu token público (pk.…) em config.js.'; n.hidden = false; e.target.value = basemap; return; }
+  basemap = e.target.value; styleOK = false; map.setStyle(styleFor(basemap)); setTimeout(fallbackBase, 7000);
+};
+toggle.onclick = () => { panel.classList.toggle('hide'); toggle.classList.toggle('moved'); };
+function play() { stop(); timer = setInterval(() => { yearI = (yearI + 1) % city.annual.length; year.value = yearI; ylab.textContent = city.annual[yearI].year; render(); }, 1200); playBtn.textContent = '❚❚'; }
+function stop() { clearInterval(timer); timer = 0; playBtn.textContent = '▶'; }
+const playBtn = document.getElementById('play');
+playBtn.onclick = () => timer ? stop() : play();
+year.oninput = e => { stop(); yearI = +e.target.value; ylab.textContent = city.annual[yearI].year; render(); };
+
+let raf = 0, lastEv = null;
+map.on('mousemove', e => { lastEv = e; if (!raf) raf = requestAnimationFrame(onHover); });
+map.on('mouseout', () => { hover.style.display = 'none'; map.getSource('hl') && map.getSource('hl').setData({ type: 'FeatureCollection', features: [] }); });
+function onHover() {
+  raf = 0; const e = lastEv; if (!G || !e) return;
+  const sample = UrbclimaLocation.pixelAt(G, e.lngLat.lng, e.lngLat.lat);
+  if (!sample) { hover.style.display = 'none'; map.getSource('hl') && map.getSource('hl').setData({ type: 'FeatureCollection', features: [] }); map.getCanvas().style.cursor = ''; return; }
+  const { col, row, j } = sample, D = G.data, bi = G.bi;
+  map.getCanvas().style.cursor = 'crosshair';
+  const x0 = G.x0 + col * G.res, y0 = G.y0 - row * G.res, x1 = x0 + G.res, y1 = y0 - G.res;
+  const ring = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].map(p => toLL(p[0], p[1]));
+  const band = effBand(), k = (layer === 'pcv' || layer === 'dt') ? D[j + bi.cls] : D[j + bi[band]];
+  map.getSource('hl').setData({ type: 'Feature', properties: { c: k ? CLS[k][0] : '#ffffff' }, geometry: { type: 'LineString', coordinates: ring } });
+  const pcv = D[j + bi.pcv], dt = (D[j + bi.dt] - 128) / 10;
+  const years = G.bands.filter(b => b.startsWith('c_'));
+  const hist = years.length ? `<div class="small" style="margin-top:6px;">Classe por ano (${years[0].slice(2)}–${years[years.length - 1].slice(2)})</div>
+      <div class="hist">${years.map(b => { const c = D[j + bi[b]]; return `<span title="${b.slice(2)}: ${c ? CLS[c][1] : 'sem dado'}" style="background:${c ? CLS[c][0] : '#eee'}"></span>`; }).join('')}</div>` : '';
+  hover.innerHTML = `<b>${k ? `<span class="sw" style="background:${CLS[k][0]};vertical-align:-3px"></span> ${k} · ${CLS[k][1]}` : 'sem classe'}</b>
+    <div style="margin-top:4px;">PCV <b>${pcv}%</b> · ΔT <b>${dt >= 0 ? '+' : '−'}${Math.abs(dt).toFixed(1).replace('.', ',')} °C</b></div>
+    <div class="small">${k ? CLS[k][2] : ''}</div>${hist}
+    <div class="small" style="margin-top:4px;">pixel de 30 m · ${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)}</div>`;
+  hover.style.display = 'block';
+  const pt = e.point, cw = map.getContainer().clientWidth, ch = map.getContainer().clientHeight;
+  const bw = hover.offsetWidth, bh = hover.offsetHeight;
+  hover.style.left = (pt.x + 18 + bw > cw ? pt.x - bw - 18 : pt.x + 18) + 'px';
+  hover.style.top = Math.max(8, Math.min(ch - bh - 8, pt.y - bh / 2)) + 'px';
+}
+
+const locateButton = document.getElementById('locate');
+const clearLocationButton = document.getElementById('clearLocation');
+const locationStatus = document.getElementById('locationStatus');
+function showLocation() {
+  if (!currentLocation) return;
+  const { lon, lat, accuracy } = currentLocation;
+  if (!G) { locationStatus.textContent = 'Carregando os dados do município para consultar sua localização…'; return; }
+  const sample = UrbclimaLocation.pixelAt(G, lon, lat);
+  const area = UrbclimaLocation.findCity([city], lon, lat);
+  if (!sample) {
+    locationStatus.textContent = area ? `Sua localização está fora do tecido construído analisado em ${city.name}. Não há dados para esse pixel.` : `Sua localização está fora da cobertura de ${city.name}. Selecione o município correspondente ou consulte novamente.`;
+    return;
+  }
+  const { cls, pcv, dt } = sample;
+  const temperature = `${dt >= 0 ? '+' : '−'}${Math.abs(dt).toFixed(1).replace('.', ',')} °C`;
+  const precision = accuracy > 30 ? ` A precisão informada (${Math.round(accuracy)} m) pode abranger vários pixels.` : '';
+  locationStatus.textContent = `${city.name}: classe ${cls}, ${CLS[cls][1]}. PCV ${pcv}%; ΔT ${temperature}. Pixel de 30 m.${precision}`;
+}
+locateButton.onclick = () => {
+  if (!window.isSecureContext) { locationStatus.textContent = 'Para consultar sua localização, abra o mapa em HTTPS ou em localhost.'; return; }
+  if (!navigator.geolocation) { locationStatus.textContent = 'Este navegador não oferece acesso à localização.'; return; }
+  if (!IDX) { locationStatus.textContent = 'Aguarde o carregamento dos municípios e tente novamente.'; return; }
+  const request = ++locationRequest, selectedVersion = cityLoadVersion;
+  locateButton.disabled = true;
+  locationStatus.textContent = 'Obtendo sua localização…';
+  navigator.geolocation.getCurrentPosition(async position => {
+    if (request !== locationRequest) return;
+    const { longitude: lon, latitude: lat, accuracy } = position.coords;
+    privateLocation = true;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    currentLocation = { lon, lat, accuracy };
+    clearLocationButton.hidden = false;
+    if (locationMarker) locationMarker.remove();
+    locationMarker = new maplibregl.Marker({ color: '#2f6b3a' }).setLngLat([lon, lat]).addTo(map);
+    try {
+      const coveredCity = UrbclimaLocation.findCity(IDX.cities, lon, lat);
+      if (coveredCity && coveredCity.slug !== city?.slug && cityLoadVersion === selectedVersion) {
+        document.getElementById('city').value = coveredCity.slug;
+        locationStatus.textContent = `Carregando os dados de ${coveredCity.name}…`;
+        await selectCity(coveredCity.slug, false);
+      }
+      if (request !== locationRequest) return;
+      showLocation();
+      if (!coveredCity) locationStatus.textContent = 'Sua localização está fora da cobertura dos municípios disponíveis. Não há dados para esse pixel.';
+      if (cityLoadVersion === selectedVersion || city?.slug === coveredCity?.slug) map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 16), duration: 1000 });
+    } catch (error) {
+      if (request === locationRequest) locationStatus.textContent = 'Não foi possível carregar os dados deste município. Tente novamente.';
+    } finally {
+      if (request === locationRequest) locateButton.disabled = false;
+    }
+  }, error => {
+    if (request !== locationRequest) return;
+    locateButton.disabled = false;
+    locationStatus.textContent = error.code === 1 ? 'O acesso à localização não foi permitido. Você pode autorizar o acesso nas configurações do navegador e tentar novamente.'
+      : error.code === 3 ? 'O tempo para obter a localização terminou. Tente novamente.'
+      : 'Não foi possível obter sua localização. Verifique o serviço de localização do aparelho e tente novamente.';
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+};
+clearLocationButton.onclick = () => {
+  ++locationRequest;
+  currentLocation = null;
+  if (locationMarker) locationMarker.remove();
+  locationMarker = null;
+  locateButton.disabled = false;
+  clearLocationButton.hidden = true;
+  locationStatus.textContent = 'Localização removida. Toque em Minha localização para consultar novamente.';
+};
+
+async function selectCity(slug, fly = true) {
+  const version = ++cityLoadVersion;
+  const selected = IDX.cities.find(c => c.slug === slug);
+  if (!selected) return false;
+  city = selected; G = null; stop();
+  hover.style.display = 'none';
+  showLocation();
+  const grid = await loadGrid(selected);
+  if (version !== cityLoadVersion) return false;
+  G = grid;
+  const hasAnnual = city.annual && city.annual.length;
+  document.querySelector('#layerSeg button[data-v=annual]').style.display = hasAnnual ? '' : 'none';
+  if (!hasAnnual && layer === 'annual') { layer = 'classes'; document.querySelectorAll('#layerSeg button').forEach(x => x.classList.toggle('on', x.dataset.v === 'classes')); }
+  if (hasAnnual) { year.max = city.annual.length - 1; yearI = +year.max; year.value = yearI; ylab.textContent = city.annual[yearI].year; }
+  lastBand = effBand(); legend(); render();
+  showLocation();
+  if (fly) { const [[w, s], [e, n]] = city.bbox; map.fitBounds([[w, s], [e, n]], { padding: { top: 40, bottom: 40, left: 360, right: 40 }, duration: 1600 }); }
+  return true;
+}
+fetch('data/index.json').then(r => r.json()).then(async idx => {
+  IDX = idx;
+  const sel = document.getElementById('city');
+  sel.innerHTML = IDX.cities.map(c => `<option value="${c.slug}">${c.name}</option>`).join('');
+  sel.onchange = e => selectCity(e.target.value);
+  const q = new URLSearchParams(location.search).get('cidade');
+  const first = q && IDX.cities.find(c => c.slug === q) ? q : IDX.cities[0].slug;
+  sel.value = first;
+  await selectCity(first, !location.hash);
+});
+</script>
+</body>
+</html>
