@@ -1,0 +1,1 @@
+import{H as e,b as t,z as n}from"../modules/shiki-B_GFhigj.js";import{yt as r}from"../index-DPV8dJ1Y.js";var i={};function a(r,i){return n(),t(`div`,null,[e(r.$slots,`default`)])}var o=r(i,[[`render`,a]]);export{o as t};
